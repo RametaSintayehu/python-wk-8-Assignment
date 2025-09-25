@@ -1,0 +1,299 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from wordcloud import WordCloud
+from datetime import datetime
+import re
+
+# Load the data
+df = pd.read_csv('metadata.csv')
+
+# Examine the first few rows
+print("First 5 rows of the dataset:")
+print(df.head())
+
+# Examine the data structure
+print("\nDataset info:")
+print(df.info())
+
+# Check dimensions
+print(f"\nDataset shape: {df.shape}")
+print(f"Number of rows: {df.shape[0]}")
+print(f"Number of columns: {df.shape[1]}")
+
+# Check data types
+print("\nData types:")
+print(df.dtypes)
+
+# Check for missing values
+print("\nMissing values in each column:")
+missing_values = df.isnull().sum()
+print(missing_values[missing_values > 0])
+
+# Basic statistics for numerical columns
+print("\nBasic statistics:")
+print(df.describe())
+
+# List all columns to understand what we're working with
+print("All columns in the dataset:")
+print(df.columns.tolist())
+
+# Check sample of important columns
+important_columns = ['title', 'abstract', 'publish_time', 'journal', 'authors']
+for col in important_columns:
+    if col in df.columns:
+        print(f"\nSample of {col}:")
+        print(df[col].head(3))
+        print(f"Missing values in {col}: {df[col].isnull().sum()} ({df[col].isnull().sum()/len(df)*100:.2f}%)")
+
+        # Create a copy for cleaning
+df_clean = df.copy()
+
+# Handle missing data - strategy depends on column importance
+print("Columns with more than 50% missing values:")
+high_missing = df_clean.isnull().sum() / len(df_clean) > 0.5
+print(high_missing[high_missing].index.tolist())
+
+# For critical columns, we might want to drop rows with missing values
+critical_columns = ['title', 'publish_time']
+for col in critical_columns:
+    if col in df_clean.columns:
+        before = len(df_clean)
+        df_clean = df_clean.dropna(subset=[col])
+        after = len(df_clean)
+        print(f"Dropped {before - after} rows with missing {col}")
+
+# For less critical columns, we can fill or leave as is
+if 'abstract' in df_clean.columns:
+    df_clean['abstract'] = df_clean['abstract'].fillna('No abstract available')
+
+# Convert date columns to datetime format
+if 'publish_time' in df_clean.columns:
+    # Handle different date formats
+    try:
+        df_clean['publish_time'] = pd.to_datetime(df_clean['publish_time'], errors='coerce')
+    except:
+        # If the above fails, try extracting year first
+        df_clean['publish_year'] = df_clean['publish_time'].str.extract(r'(\d{4})').astype(float)
+    
+    # Extract year for time-based analysis
+    if 'publish_time' in df_clean.columns and df_clean['publish_time'].dtype == 'datetime64[ns]':
+        df_clean['publish_year'] = df_clean['publish_time'].dt.year
+
+# Create new columns for analysis
+if 'title' in df_clean.columns:
+    df_clean['title_word_count'] = df_clean['title'].apply(lambda x: len(str(x).split()))
+
+if 'abstract' in df_clean.columns:
+    df_clean['abstract_word_count'] = df_clean['abstract'].apply(lambda x: len(str(x).split()))
+
+print(f"\nCleaned dataset shape: {df_clean.shape}")
+print(f"Columns in cleaned dataset: {df_clean.columns.tolist()}")
+
+# Set up plotting style
+plt.style.use('seaborn-v0_8')
+fig, axes = plt.subplots(2, 2, figsize=(15, 12))
+
+# 1. Papers by publication year
+if 'publish_year' in df_clean.columns:
+    yearly_counts = df_clean['publish_year'].value_counts().sort_index()
+    axes[0, 0].plot(yearly_counts.index, yearly_counts.values, marker='o')
+    axes[0, 0].set_title('Number of Publications Over Time')
+    axes[0, 0].set_xlabel('Year')
+    axes[0, 0].set_ylabel('Number of Papers')
+    axes[0, 0].tick_params(axis='x', rotation=45)
+
+# 2. Top journals
+if 'journal' in df_clean.columns:
+    top_journals = df_clean['journal'].value_counts().head(10)
+    axes[0, 1].barh(range(len(top_journals)), top_journals.values)
+    axes[0, 1].set_yticks(range(len(top_journals)))
+    axes[0, 1].set_yticklabels(top_journals.index)
+    axes[0, 1].set_title('Top 10 Journals by Publication Count')
+    axes[0, 1].set_xlabel('Number of Papers')
+
+# 3. Word frequency in titles
+if 'title' in df_clean.columns:
+    # Simple word frequency analysis
+    from collections import Counter
+    import string
+    
+    all_titles = ' '.join(df_clean['title'].dropna().astype(str))
+    # Remove punctuation and convert to lowercase
+    words = all_titles.translate(str.maketrans('', '', string.punctuation)).lower().split()
+    
+    # Remove common stop words
+    stop_words = {'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by'}
+    filtered_words = [word for word in words if word not in stop_words and len(word) > 2]
+    
+    word_freq = Counter(filtered_words).most_common(20)
+    words, counts = zip(*word_freq)
+    
+    axes[1, 0].bar(range(len(words)), counts)
+    axes[1, 0].set_xticks(range(len(words)))
+    axes[1, 0].set_xticklabels(words, rotation=45, ha='right')
+    axes[1, 0].set_title('Top 20 Words in Paper Titles')
+    axes[1, 0].set_ylabel('Frequency')
+
+# 4. Distribution of paper counts by source
+if 'source_x' in df_clean.columns or 'source' in df_clean.columns:
+    source_col = 'source_x' if 'source_x' in df_clean.columns else 'source'
+    source_counts = df_clean[source_col].value_counts().head(10)
+    axes[1, 1].pie(source_counts.values, labels=source_counts.index, autopct='%1.1f%%')
+    axes[1, 1].set_title('Distribution of Papers by Source')
+
+plt.tight_layout()
+plt.show()
+
+# Generate word cloud
+if 'title' in df_clean.columns:
+    text = ' '.join(df_clean['title'].dropna().astype(str))
+    wordcloud = WordCloud(width=800, height=400, background_color='white').generate(text)
+    
+    plt.figure(figsize=(10, 5))
+    plt.imshow(wordcloud, interpolation='bilinear')
+    plt.axis('off')
+    plt.title('Word Cloud of Paper Titles')
+    plt.show()
+
+   #create a file app.py
+    import streamlit as st
+import pandas as pd
+import matplotlib.pyplot as plt
+from wordcloud import WordCloud
+import seaborn as sns
+
+# Set page configuration
+st.set_page_config(
+    page_title="CORD-19 Data Explorer",
+    page_icon="🔬",
+    layout="wide"
+)
+
+# Title and description
+st.title("🔬 CORD-19 COVID-19 Research Explorer")
+st.write("""
+This interactive dashboard allows you to explore the CORD-19 dataset containing 
+COVID-19 research papers. Use the filters below to customize your view.
+""")
+
+# Load data (you might want to cache this)
+@st.cache_data
+def load_data():
+    df = pd.read_csv('metadata.csv')
+    # Add basic cleaning for the app
+    df = df.dropna(subset=['title', 'publish_time'])
+    df['publish_time'] = pd.to_datetime(df['publish_time'], errors='coerce')
+    df['publish_year'] = df['publish_time'].dt.year
+    return df
+
+df = load_data()
+
+# Sidebar with filters
+st.sidebar.header("Filters")
+min_year, max_year = int(df['publish_year'].min()), int(df['publish_year'].max())
+year_range = st.sidebar.slider(
+    "Select publication year range:",
+    min_value=min_year,
+    max_value=max_year,
+    value=(min_year, max_year)
+)
+
+# Filter data based on selections
+filtered_df = df[(df['publish_year'] >= year_range[0]) & (df['publish_year'] <= year_range[1])]
+
+# Main content area
+col1, col2 = st.columns(2)
+
+with col1:
+    st.subheader("📊 Dataset Overview")
+    st.write(f"**Total papers:** {len(filtered_df):,}")
+    st.write(f"**Date range:** {year_range[0]} - {year_range[1]}")
+    
+    # Publication trend
+    st.subheader("Publications Over Time")
+    yearly_counts = filtered_df['publish_year'].value_counts().sort_index()
+    fig, ax = plt.subplots(figsize=(10, 4))
+    ax.plot(yearly_counts.index, yearly_counts.values, marker='o', linewidth=2)
+    ax.set_xlabel('Year')
+    ax.set_ylabel('Number of Papers')
+    ax.grid(True, alpha=0.3)
+    st.pyplot(fig)
+
+with col2:
+    st.subheader("🏥 Top Journals")
+    if 'journal' in filtered_df.columns:
+        top_journals = filtered_df['journal'].value_counts().head(10)
+        fig, ax = plt.subplots(figsize=(10, 6))
+        ax.barh(range(len(top_journals)), top_journals.values)
+        ax.set_yticks(range(len(top_journals)))
+        ax.set_yticklabels(top_journals.index)
+        ax.set_xlabel('Number of Papers')
+        st.pyplot(fig)
+
+# Word cloud section
+st.subheader("📝 Word Cloud of Paper Titles")
+if st.button("Generate/Refresh Word Cloud"):
+    text = ' '.join(filtered_df['title'].dropna().astype(str))
+    wordcloud = WordCloud(width=800, height=400, background_color='white').generate(text)
+    
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.imshow(wordcloud, interpolation='bilinear')
+    ax.axis('off')
+    st.pyplot(fig)
+
+# Data sample
+st.subheader("📋 Sample of the Data")
+st.dataframe(filtered_df[['title', 'journal', 'publish_time', 'authors']].head(10))
+
+# Additional statistics
+st.subheader("📈 Additional Statistics")
+col3, col4, col5 = st.columns(3)
+
+with col3:
+    if 'abstract' in filtered_df.columns:
+        avg_abstract_length = filtered_df['abstract'].str.len().mean()
+        st.metric("Average Abstract Length", f"{avg_abstract_length:.0f} characters")
+
+with col4:
+    unique_journals = filtered_df['journal'].nunique()
+    st.metric("Unique Journals", f"{unique_journals:,}")
+
+with col5:
+    avg_authors = filtered_df['authors'].str.split(';').str.len().mean()
+    st.metric("Average Authors per Paper", f"{avg_authors:.1f}")
+
+# Footer
+st.markdown("---")
+st.markdown("*Data source: CORD-19 Dataset*") 
+
+# to Run the streamlit app:
+streamlit run app.py
+
+def clean_cord19_data(df):
+    """
+    Clean and preprocess the CORD-19 dataset.
+    
+    Parameters:
+    df (pd.DataFrame): Raw CORD-19 metadata
+    
+    Returns:
+    pd.DataFrame: Cleaned dataset ready for analysis
+    """
+    # Create a copy to avoid modifying original data
+    df_clean = df.copy()
+    
+    # Drop rows missing critical information
+    df_clean = df_clean.dropna(subset=['title', 'publish_time'])
+    
+    # Convert publication time to datetime format
+    df_clean['publish_time'] = pd.to_datetime(
+        df_clean['publish_time'], 
+        errors='coerce'  # Coerce invalid dates to NaT
+    )
+    
+    # Extract year for time-based analysis
+    df_clean['publish_year'] = df_clean['publish_time'].dt.year
+    
+    return df_clean 
